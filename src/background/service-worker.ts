@@ -8,6 +8,7 @@ import {
   type RunnerPorts,
   type StepExecutionResult
 } from "./runner";
+import { sendTabMessageWithContentScriptFallback, type TabMessagingPorts } from "./tabMessaging";
 import { loadFlows, saveFlows, saveRuntime } from "../shared/storage";
 import type { ElementLocator, FlowDefinition, FlowStep, RuntimeState } from "../shared/types";
 import { replaceVariables } from "../shared/variables";
@@ -43,6 +44,24 @@ async function getActiveTabId(): Promise<number> {
   return currentTab.id;
 }
 
+/** 使用 Chrome API 向指定标签页发送消息。 */
+async function sendChromeTabMessage(tabId: number, message: unknown): Promise<unknown> {
+  return chrome.tabs.sendMessage(tabId, message);
+}
+
+/** 动态注入 AutoFlow 的 Content Script，修复扩展重载后旧页面没有接收端的问题。 */
+async function injectAutoFlowContentScript(tabId: number): Promise<void> {
+  await chrome.scripting.executeScript({
+    target: { tabId },
+    files: ["assets/content-script.js"]
+  });
+}
+
+const tabMessagingPorts: TabMessagingPorts = {
+  sendMessage: sendChromeTabMessage,
+  injectContentScript: injectAutoFlowContentScript
+};
+
 /** 根据步骤策略解析执行标签页。 */
 async function resolveTabId(flow: FlowDefinition, step: FlowStep): Promise<number> {
   if (step.tabPolicy === "managed") {
@@ -74,11 +93,15 @@ async function executeOpenUrl(flow: FlowDefinition, step: FlowStep): Promise<Ste
 /** 向 Content Script 发送步骤执行命令。 */
 async function executeInContent(flow: FlowDefinition, step: FlowStep): Promise<StepExecutionResult> {
   const tabId = await resolveTabId(flow, step);
-  const response = await chrome.tabs.sendMessage(tabId, {
-    type: "executeStep",
-    step,
-    variables: flow.variables
-  });
+  const response = (await sendTabMessageWithContentScriptFallback(
+    tabId,
+    {
+      type: "executeStep",
+      step,
+      variables: flow.variables
+    },
+    tabMessagingPorts
+  )) as { ok?: boolean; error?: string; variables?: FlowDefinition["variables"] };
   if (!response?.ok) {
     throw new Error(response?.error ?? "页面动作执行失败");
   }
@@ -164,7 +187,7 @@ async function handleRunControl(message: { type: string; stepId?: string }): Pro
 /** 在当前活动标签页启动元素选择模式。 */
 async function startElementSelection(stepId: string): Promise<void> {
   const tabId = await getActiveTabId();
-  await chrome.tabs.sendMessage(tabId, { type: "startElementSelection", stepId });
+  await sendTabMessageWithContentScriptFallback(tabId, { type: "startElementSelection", stepId }, tabMessagingPorts);
 }
 
 /** 保存 Content Script 发回的元素选择结果。 */

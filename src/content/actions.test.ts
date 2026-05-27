@@ -41,6 +41,27 @@ describe("executeContentStep", () => {
     expect((document.querySelector("#target") as HTMLInputElement).value).toBe("张三");
   });
 
+  it("输入文本前先点击封装组件并写入获得焦点的输入框", async () => {
+    document.body.innerHTML = `<div id="target"><input id="inner" /></div>`;
+    document.querySelector("#target")?.addEventListener("click", () => {
+      document.querySelector<HTMLInputElement>("#inner")?.focus();
+    });
+
+    await executeContentStep(createStep("inputText", { text: "李四" }), {});
+
+    expect((document.querySelector("#inner") as HTMLInputElement).value).toBe("李四");
+  });
+
+  it("输入文本不会写入目标元素外部已有焦点的输入框", async () => {
+    document.body.innerHTML = `<input id="other" /><div id="target"><input id="inner" /></div>`;
+    document.querySelector<HTMLInputElement>("#other")?.focus();
+
+    await executeContentStep(createStep("inputText", { text: "王五" }), {});
+
+    expect((document.querySelector("#other") as HTMLInputElement).value).toBe("");
+    expect((document.querySelector("#inner") as HTMLInputElement).value).toBe("王五");
+  });
+
   it("执行下拉框选择动作", async () => {
     document.body.innerHTML = `<select id="target"><option value="sh">上海</option></select>`;
 
