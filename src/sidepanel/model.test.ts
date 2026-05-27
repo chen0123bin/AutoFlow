@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { createDefaultFlow, createDefaultStep } from "../shared/defaults";
-import { applyElementSelection, updateStep } from "./model";
+import { applyElementSelection, resolveInitialFlows, updateStep } from "./model";
 
 describe("sidepanel model", () => {
   it("把元素选择结果写回指定步骤", () => {
@@ -28,5 +28,19 @@ describe("sidepanel model", () => {
 
     expect(result.steps[0].name).toBe("点击提交");
     expect(result.steps[1].name).toBe("读取文本");
+  });
+
+  it("没有本地流程时使用内置流程", () => {
+    const result = resolveInitialFlows([]);
+
+    expect(result[0].name).toBe("内置测试流程：ChatGPT 登录");
+  });
+
+  it("已有本地流程时保留用户流程", () => {
+    const flow = createDefaultFlow("用户流程");
+
+    const result = resolveInitialFlows([flow]);
+
+    expect(result).toEqual([flow]);
   });
 });

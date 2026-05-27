@@ -1,3 +1,4 @@
+import { createBuiltinFlows } from "../shared/builtinFlows";
 import type { ElementLocator, FlowDefinition, FlowStep } from "../shared/types";
 
 export interface ElementSelectionPayload {
@@ -23,6 +24,11 @@ export function applyElementSelection(flow: FlowDefinition, payload: ElementSele
       locators: payload.locators
     }
   }));
+}
+
+/** 解析 Side Panel 初始流程；没有本地流程时使用内置测试流程。 */
+export function resolveInitialFlows(storedFlows: FlowDefinition[]): FlowDefinition[] {
+  return storedFlows.length > 0 ? storedFlows : createBuiltinFlows();
 }
 
 /** 删除指定步骤，并返回新的选中步骤 ID。 */

@@ -1,7 +1,7 @@
 project_name: "AutoFlow"
-current_version: "v0.0.1"
+current_version: "v0.0.2"
 current_phase: "delivery"
-updated_at: "2026-05-27 13:34:12"
+updated_at: "2026-05-27 14:11:13"
 
 versions:
   v0.0.1:
@@ -10,3 +10,9 @@ versions:
     type: "feature"
     spec: "docs/superpowers/v0.0.1/2026-05-27-autoflow-chrome-extension-design.md"
     plan: "docs/superpowers/v0.0.1/2026-05-27-autoflow-chrome-extension-plan.md"
+  v0.0.2:
+    status: "delivered"
+    phase: "delivery"
+    type: "small-change"
+    spec: ""
+    plan: ""

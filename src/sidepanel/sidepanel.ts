@@ -2,7 +2,7 @@ import "./sidepanel.css";
 import { createDefaultFlow, createDefaultStep, getDefaultStepName } from "../shared/defaults";
 import { loadFlows, saveFlows } from "../shared/storage";
 import type { FlowDefinition, FlowMode, FlowStep, StepStatus, StepType } from "../shared/types";
-import { applyElementSelection, removeStep, updateStep, type ElementSelectionPayload } from "./model";
+import { applyElementSelection, removeStep, resolveInitialFlows, updateStep, type ElementSelectionPayload } from "./model";
 
 const STEP_TYPES: StepType[] = [
   "openUrl",
@@ -347,10 +347,10 @@ function bindRuntimeMessages(): void {
 
 /** 初始化 Side Panel，加载本地流程，没有流程时创建默认流程。 */
 async function initSidePanel(): Promise<void> {
-  const flows = await loadFlows();
+  const flows = resolveInitialFlows(await loadFlows());
   flow = flows[0] ?? createDefaultFlow("新流程");
   selectedStepId = flow.steps[0]?.id ?? "";
-  await saveFlows([flow]);
+  await saveFlows(flows);
   bindStorageChanges();
   bindRuntimeMessages();
   render();
