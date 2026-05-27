@@ -1,5 +1,6 @@
 import {
   jumpFlowToStep,
+  pauseFlowExecution,
   runCurrentStep,
   skipFlowStep,
   startFlowExecution,
@@ -13,6 +14,7 @@ import { replaceVariables } from "../shared/variables";
 
 let activeFlow: FlowDefinition | null = null;
 let activeRuntime: RuntimeState | null = null;
+let runGeneration = 0;
 
 /** 等待指定标签页加载完成，避免打开网页后立即执行下一步。 */
 function waitForTabComplete(tabId: number): Promise<void> {
@@ -84,7 +86,7 @@ async function executeInContent(flow: FlowDefinition, step: FlowStep): Promise<S
 }
 
 /** 创建调度器端口，把核心调度逻辑连接到 Chrome API 和 storage。 */
-function createRunnerPorts(): RunnerPorts {
+function createRunnerPorts(generation = runGeneration): RunnerPorts {
   return {
     executeStep(flow, step) {
       return step.type === "openUrl" ? executeOpenUrl(flow, step) : executeInContent(flow, step);
@@ -101,6 +103,9 @@ function createRunnerPorts(): RunnerPorts {
     },
     sleep(ms) {
       return new Promise((resolve) => setTimeout(resolve, ms));
+    },
+    isRunActive() {
+      return generation === runGeneration && activeRuntime?.status === "running";
     }
   };
 }
@@ -110,10 +115,11 @@ async function startFlow(flowId: string): Promise<void> {
   const flows = await loadFlows();
   const flow = flows.find((item) => item.id === flowId);
   if (!flow) throw new Error("未找到流程");
+  runGeneration += 1;
   const started = startFlowExecution(flow);
   activeFlow = started.flow;
   activeRuntime = started.runtime;
-  const ports = createRunnerPorts();
+  const ports = createRunnerPorts(runGeneration);
   await ports.persist(activeFlow, activeRuntime);
   void runCurrentStep(activeFlow, activeRuntime, ports);
 }
@@ -126,7 +132,8 @@ async function handleRunControl(message: { type: string; stepId?: string }): Pro
   }
   if (!activeFlow) throw new Error("没有正在运行的流程");
 
-  const ports = createRunnerPorts();
+  runGeneration += 1;
+  const ports = createRunnerPorts(runGeneration);
   if (message.type === "skipStep" && message.stepId) {
     const skipped = await skipFlowStep(activeFlow, message.stepId, ports);
     if (skipped.runtime.status === "running") void runCurrentStep(skipped.flow, skipped.runtime, ports);
@@ -135,6 +142,17 @@ async function handleRunControl(message: { type: string; stepId?: string }): Pro
   if (message.type === "jumpToStep" && message.stepId) {
     const jumped = await jumpFlowToStep(activeFlow, message.stepId, ports);
     void runCurrentStep(jumped.flow, jumped.runtime, ports);
+    return;
+  }
+  if (message.type === "pauseFlow") {
+    const runtime = activeRuntime ?? {
+      flowId: activeFlow.id,
+      status: "running" as const,
+      currentStepId: activeFlow.steps.find((step) => step.status === "running")?.id ?? "",
+      error: ""
+    };
+    const paused = pauseFlowExecution(activeFlow, runtime);
+    await ports.persist(paused.flow, paused.runtime);
     return;
   }
   if (message.type === "stopFlow") {
@@ -186,7 +204,7 @@ function initServiceWorker(): void {
           sendResponse({ ok: true });
           return;
         }
-        if (message.type === "skipStep" || message.type === "jumpToStep" || message.type === "stopFlow") {
+        if (message.type === "skipStep" || message.type === "jumpToStep" || message.type === "pauseFlow" || message.type === "stopFlow") {
           await handleRunControl(message);
           sendResponse({ ok: true });
           return;

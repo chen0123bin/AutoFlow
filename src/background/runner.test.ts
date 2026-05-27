@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { createDefaultFlow, createDefaultStep } from "../shared/defaults";
-import { runCurrentStep, startFlowExecution, type RunnerPorts } from "./runner";
+import { pauseFlowExecution, runCurrentStep, startFlowExecution, type RunnerPorts } from "./runner";
 
 /** 创建测试用端口，让调度器不依赖真实 Chrome API。 */
 function createPorts(overrides: Partial<RunnerPorts> = {}): RunnerPorts {
@@ -45,5 +45,36 @@ describe("runner", () => {
     expect(result.flow.steps[0].status).toBe("running");
     expect(result.flow.steps[0].lastError).toBe("未找到元素");
     expect(result.runtime.status).toBe("paused");
+  });
+
+  it("手动暂停会保留当前运行步骤", () => {
+    const flow = createDefaultFlow();
+    flow.steps = [createDefaultStep("click", "点击按钮")];
+    const started = startFlowExecution(flow);
+
+    const result = pauseFlowExecution(started.flow, started.runtime);
+
+    expect(result.flow.steps[0].status).toBe("running");
+    expect(result.runtime.status).toBe("paused");
+    expect(result.runtime.currentStepId).toBe(started.runtime.currentStepId);
+  });
+
+  it("运行被外部暂停后不会把当前步骤标记为完成", async () => {
+    const flow = createDefaultFlow();
+    flow.steps = [createDefaultStep("click", "点击按钮")];
+    const started = startFlowExecution(flow);
+    let active = true;
+    const ports = createPorts({
+      executeStep: vi.fn().mockImplementation(async () => {
+        active = false;
+        return {};
+      }),
+      isRunActive: () => active
+    });
+
+    const result = await runCurrentStep(started.flow, started.runtime, ports);
+
+    expect(result.flow.steps[0].status).toBe("running");
+    expect(result.runtime.status).toBe("running");
   });
 });

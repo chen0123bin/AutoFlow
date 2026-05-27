@@ -10,6 +10,7 @@ export interface RunnerPorts {
   executeStep(flow: FlowDefinition, step: FlowStep): Promise<StepExecutionResult>;
   persist(flow: FlowDefinition, runtime: RuntimeState): Promise<void>;
   sleep(ms: number): Promise<void>;
+  isRunActive?(): boolean;
 }
 
 /** 把单步执行结果合并回流程数据。 */
@@ -34,6 +35,21 @@ export function stopFlowExecution(flow: FlowDefinition): RuntimeResult {
   return stopRun(flow);
 }
 
+/** 暂停流程执行，保留当前运行步骤，等待用户接管。 */
+export function pauseFlowExecution(flow: FlowDefinition, runtime: RuntimeState): RuntimeResult {
+  if (!runtime.currentStepId) {
+    return {
+      flow,
+      runtime: {
+        ...runtime,
+        status: "paused",
+        error: ""
+      }
+    };
+  }
+  return pauseAtStep(flow, runtime.currentStepId, "");
+}
+
 /** 跳过指定步骤，并持久化跳过后的运行状态。 */
 export async function skipFlowStep(flow: FlowDefinition, stepId: string, ports: RunnerPorts): Promise<RuntimeResult> {
   const result = skipStep(flow, stepId);
@@ -53,6 +69,9 @@ export async function runCurrentStep(flow: FlowDefinition, runtime: RuntimeState
   if (runtime.status !== "running") {
     return { flow, runtime };
   }
+  if (ports.isRunActive && !ports.isRunActive()) {
+    return { flow, runtime };
+  }
 
   const step = flow.steps.find((item) => item.id === runtime.currentStepId);
   if (!step) {
@@ -65,6 +84,9 @@ export async function runCurrentStep(flow: FlowDefinition, runtime: RuntimeState
   for (let attempt = 1; attempt <= maxAttempt; attempt += 1) {
     try {
       const executionResult = await ports.executeStep(flow, step);
+      if (ports.isRunActive && !ports.isRunActive()) {
+        return { flow, runtime };
+      }
       const mergedFlow = mergeExecutionResult(flow, executionResult);
       const done = markStepDone(mergedFlow, step.id);
       await ports.persist(done.flow, done.runtime);

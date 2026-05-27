@@ -183,6 +183,7 @@ function renderRunner(): string {
     <section class="workspace">
       <div class="run-actions">
         <button id="start">开始</button>
+        <button id="pause">暂停</button>
         <button id="stop">停止</button>
       </div>
       <div class="run-summary">
@@ -273,6 +274,9 @@ function bindEvents(root: HTMLDivElement): void {
   root.querySelector<HTMLButtonElement>("#start")?.addEventListener("click", () => {
     chrome.runtime.sendMessage({ type: "startFlow", flowId: flow.id });
   });
+  root.querySelector<HTMLButtonElement>("#pause")?.addEventListener("click", () => {
+    chrome.runtime.sendMessage({ type: "pauseFlow" });
+  });
   root.querySelector<HTMLButtonElement>("#stop")?.addEventListener("click", () => {
     chrome.runtime.sendMessage({ type: "stopFlow" });
   });
@@ -295,10 +299,14 @@ function render(): void {
           <button id="mode-run" class="${mode === "run" ? "active" : ""}">运行</button>
         </div>
       </header>
-      <div class="add-row">
-        <select id="add-step-type">${renderTypeOptions("click")}</select>
-        <button id="add-step">添加步骤</button>
-      </div>
+      ${
+        mode === "edit"
+          ? `<div class="add-row">
+              <select id="add-step-type">${renderTypeOptions("click")}</select>
+              <button id="add-step">添加步骤</button>
+            </div>`
+          : ""
+      }
       ${renderStepList()}
       ${mode === "edit" ? renderEditor() : renderRunner()}
       <p class="message">${escapeHtml(statusMessage)}</p>
