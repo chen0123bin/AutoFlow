@@ -1,0 +1,69 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <title>AutoFlow 验收页面</title>
+    <style>
+      body {
+        max-width: 720px;
+        margin: 40px auto;
+        color: #172033;
+        font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+      }
+
+      main {
+        display: grid;
+        gap: 16px;
+      }
+
+      label {
+        display: grid;
+        gap: 6px;
+      }
+
+      input,
+      select,
+      button {
+        box-sizing: border-box;
+        width: 260px;
+        padding: 8px 10px;
+        font: inherit;
+      }
+
+      button {
+        border: 0;
+        border-radius: 6px;
+        color: #ffffff;
+        background: #2f6fed;
+      }
+
+      #result {
+        min-height: 24px;
+        font-weight: 600;
+      }
+    </style>
+  </head>
+  <body>
+    <main>
+      <h1>AutoFlow 验收页面</h1>
+      <label>姓名 <input id="name" name="name" /></label>
+      <label>
+        城市
+        <select id="city" name="city">
+          <option value="sh">上海</option>
+          <option value="bj">北京</option>
+        </select>
+      </label>
+      <button id="submit" data-testid="submit-order">提交订单</button>
+      <p id="result"></p>
+    </main>
+    <script>
+      /** 处理提交按钮点击，用于验证 AutoFlow 点击和断言步骤。 */
+      function handleSubmit() {
+        document.querySelector("#result").textContent = "提交成功";
+      }
+
+      document.querySelector("#submit").addEventListener("click", handleSubmit);
+    </script>
+  </body>
+</html>
