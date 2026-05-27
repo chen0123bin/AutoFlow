@@ -8,7 +8,7 @@ import {
   type StepExecutionResult
 } from "./runner";
 import { loadFlows, saveFlows, saveRuntime } from "../shared/storage";
-import type { FlowDefinition, FlowStep, RuntimeState } from "../shared/types";
+import type { ElementLocator, FlowDefinition, FlowStep, RuntimeState } from "../shared/types";
 import { replaceVariables } from "../shared/variables";
 
 let activeFlow: FlowDefinition | null = null;
@@ -149,6 +149,29 @@ async function startElementSelection(stepId: string): Promise<void> {
   await chrome.tabs.sendMessage(tabId, { type: "startElementSelection", stepId });
 }
 
+/** 保存 Content Script 发回的元素选择结果。 */
+async function saveElementSelection(message: { stepId: string; elementType: string; locators: ElementLocator[] }): Promise<void> {
+  const flows = await loadFlows();
+  const nextFlows = flows.map((item) => ({
+    ...item,
+    steps: item.steps.map((step) =>
+      step.id === message.stepId
+        ? {
+            ...step,
+            target: {
+              elementType: message.elementType,
+              locators: message.locators
+            }
+          }
+        : step
+    )
+  }));
+  await saveFlows(nextFlows);
+  activeFlow = activeFlow
+    ? nextFlows.find((item) => item.id === activeFlow?.id) ?? activeFlow
+    : nextFlows.find((item) => item.steps.some((step) => step.id === message.stepId)) ?? null;
+}
+
 /** 初始化 Service Worker 事件和消息监听。 */
 function initServiceWorker(): void {
   chrome.runtime.onInstalled.addListener(() => {
@@ -170,6 +193,11 @@ function initServiceWorker(): void {
         }
         if (message.type === "selectElement") {
           await startElementSelection(message.stepId);
+          sendResponse({ ok: true });
+          return;
+        }
+        if (message.type === "elementSelected") {
+          await saveElementSelection(message);
           sendResponse({ ok: true });
           return;
         }
