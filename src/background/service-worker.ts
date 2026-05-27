@@ -1,8 +1,185 @@
-/** 注册扩展安装事件，确保 Service Worker 入口可被 Chrome 加载。 */
-function registerInstallListener(): void {
-  chrome.runtime.onInstalled.addListener(() => {
-    chrome.sidePanel.setPanelBehavior({ openPanelOnActionClick: true });
+import {
+  jumpFlowToStep,
+  runCurrentStep,
+  skipFlowStep,
+  startFlowExecution,
+  stopFlowExecution,
+  type RunnerPorts,
+  type StepExecutionResult
+} from "./runner";
+import { loadFlows, saveFlows, saveRuntime } from "../shared/storage";
+import type { FlowDefinition, FlowStep, RuntimeState } from "../shared/types";
+import { replaceVariables } from "../shared/variables";
+
+let activeFlow: FlowDefinition | null = null;
+let activeRuntime: RuntimeState | null = null;
+
+/** 等待指定标签页加载完成，避免打开网页后立即执行下一步。 */
+function waitForTabComplete(tabId: number): Promise<void> {
+  return new Promise((resolve) => {
+    const timer = setTimeout(() => {
+      chrome.tabs.onUpdated.removeListener(listener);
+      resolve();
+    }, 10000);
+
+    const listener = (updatedTabId: number, changeInfo: chrome.tabs.TabChangeInfo): void => {
+      if (updatedTabId === tabId && changeInfo.status === "complete") {
+        clearTimeout(timer);
+        chrome.tabs.onUpdated.removeListener(listener);
+        resolve();
+      }
+    };
+
+    chrome.tabs.onUpdated.addListener(listener);
   });
 }
 
-registerInstallListener();
+/** 查询当前窗口活动标签页 ID。 */
+async function getActiveTabId(): Promise<number> {
+  const [currentTab] = await chrome.tabs.query({ active: true, currentWindow: true });
+  if (currentTab?.id === undefined) throw new Error("未找到当前标签页");
+  return currentTab.id;
+}
+
+/** 根据步骤策略解析执行标签页。 */
+async function resolveTabId(flow: FlowDefinition, step: FlowStep): Promise<number> {
+  if (step.tabPolicy === "managed") {
+    if (step.managedTabId !== null) return step.managedTabId;
+    const lastManagedTabId = flow.managedTabIds.at(-1);
+    if (lastManagedTabId !== undefined) return lastManagedTabId;
+  }
+  return getActiveTabId();
+}
+
+/** 执行打开网页步骤，并按策略创建或更新标签页。 */
+async function executeOpenUrl(flow: FlowDefinition, step: FlowStep): Promise<StepExecutionResult> {
+  const url = replaceVariables(step.params.url ?? "", flow.variables);
+  if (!url) throw new Error("打开网页缺少 URL");
+
+  if (step.tabPolicy === "new") {
+    const tab = await chrome.tabs.create({ url, active: true });
+    if (tab.id === undefined) throw new Error("新建标签页失败");
+    await waitForTabComplete(tab.id);
+    return { managedTabId: tab.id };
+  }
+
+  const tabId = await resolveTabId(flow, step);
+  await chrome.tabs.update(tabId, { url, active: true });
+  await waitForTabComplete(tabId);
+  return {};
+}
+
+/** 向 Content Script 发送步骤执行命令。 */
+async function executeInContent(flow: FlowDefinition, step: FlowStep): Promise<StepExecutionResult> {
+  const tabId = await resolveTabId(flow, step);
+  const response = await chrome.tabs.sendMessage(tabId, {
+    type: "executeStep",
+    step,
+    variables: flow.variables
+  });
+  if (!response?.ok) {
+    throw new Error(response?.error ?? "页面动作执行失败");
+  }
+  return { variables: response.variables ?? flow.variables };
+}
+
+/** 创建调度器端口，把核心调度逻辑连接到 Chrome API 和 storage。 */
+function createRunnerPorts(): RunnerPorts {
+  return {
+    executeStep(flow, step) {
+      return step.type === "openUrl" ? executeOpenUrl(flow, step) : executeInContent(flow, step);
+    },
+    async persist(flow, runtime) {
+      activeFlow = flow;
+      activeRuntime = runtime;
+      const flows = await loadFlows();
+      const nextFlows = flows.some((item) => item.id === flow.id)
+        ? flows.map((item) => (item.id === flow.id ? flow : item))
+        : [...flows, flow];
+      await saveFlows(nextFlows);
+      await saveRuntime(runtime);
+    },
+    sleep(ms) {
+      return new Promise((resolve) => setTimeout(resolve, ms));
+    }
+  };
+}
+
+/** 启动指定流程，并异步执行到完成或暂停。 */
+async function startFlow(flowId: string): Promise<void> {
+  const flows = await loadFlows();
+  const flow = flows.find((item) => item.id === flowId);
+  if (!flow) throw new Error("未找到流程");
+  const started = startFlowExecution(flow);
+  activeFlow = started.flow;
+  activeRuntime = started.runtime;
+  const ports = createRunnerPorts();
+  await ports.persist(activeFlow, activeRuntime);
+  void runCurrentStep(activeFlow, activeRuntime, ports);
+}
+
+/** 对当前活动流程执行跳过、跳转、停止等手动接管动作。 */
+async function handleRunControl(message: { type: string; stepId?: string }): Promise<void> {
+  if (!activeFlow) {
+    const flows = await loadFlows();
+    activeFlow = flows[0] ?? null;
+  }
+  if (!activeFlow) throw new Error("没有正在运行的流程");
+
+  const ports = createRunnerPorts();
+  if (message.type === "skipStep" && message.stepId) {
+    const skipped = await skipFlowStep(activeFlow, message.stepId, ports);
+    if (skipped.runtime.status === "running") void runCurrentStep(skipped.flow, skipped.runtime, ports);
+    return;
+  }
+  if (message.type === "jumpToStep" && message.stepId) {
+    const jumped = await jumpFlowToStep(activeFlow, message.stepId, ports);
+    void runCurrentStep(jumped.flow, jumped.runtime, ports);
+    return;
+  }
+  if (message.type === "stopFlow") {
+    const stopped = stopFlowExecution(activeFlow);
+    await ports.persist(stopped.flow, stopped.runtime);
+  }
+}
+
+/** 在当前活动标签页启动元素选择模式。 */
+async function startElementSelection(stepId: string): Promise<void> {
+  const tabId = await getActiveTabId();
+  await chrome.tabs.sendMessage(tabId, { type: "startElementSelection", stepId });
+}
+
+/** 初始化 Service Worker 事件和消息监听。 */
+function initServiceWorker(): void {
+  chrome.runtime.onInstalled.addListener(() => {
+    chrome.sidePanel.setPanelBehavior({ openPanelOnActionClick: true });
+  });
+
+  chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
+    void (async () => {
+      try {
+        if (message.type === "startFlow") {
+          await startFlow(message.flowId);
+          sendResponse({ ok: true });
+          return;
+        }
+        if (message.type === "skipStep" || message.type === "jumpToStep" || message.type === "stopFlow") {
+          await handleRunControl(message);
+          sendResponse({ ok: true });
+          return;
+        }
+        if (message.type === "selectElement") {
+          await startElementSelection(message.stepId);
+          sendResponse({ ok: true });
+          return;
+        }
+        sendResponse({ ok: false, error: "未知消息类型" });
+      } catch (error) {
+        sendResponse({ ok: false, error: error instanceof Error ? error.message : String(error) });
+      }
+    })();
+    return true;
+  });
+}
+
+initServiceWorker();
